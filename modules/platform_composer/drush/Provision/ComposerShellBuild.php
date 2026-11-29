@@ -18,8 +18,8 @@
  *
  * Its files are the login's, so no fingerprint vouches for them: the build
  * runs them as that login, with its Unix rights and never the backend
- * user's (outside lshell, so without the Landlock rules a session of that
- * login has). It is made in place beside the
+ * user's, and the program holds every step to the Landlock rules a session
+ * of that login has. It is made in place beside the
  * source, where the login could make it by hand, with the marker, the step
  * limits, the judge between the resolve and the install and the removal of
  * a failed build of every build of this module. The marker names the login:
@@ -124,6 +124,33 @@ class Provision_ComposerShellBuild extends Provision_ComposerLockBuild {
     if (!is_array(drush_get_context('PROVISION_NO_CODEBASE_DEPLOY_PATHS', FALSE))) {
       return FALSE;
     }
+    $this->removeLeftover();
+    return TRUE;
+  }
+
+  /**
+   * Before a platform Delete: the folder an unfinished build as the shell
+   * login left, removed by that login, so the Delete never walks it.
+   *
+   * A build cut off in its install holds a codebase, so provision's own
+   * Delete would walk it as the backend user; while its steps run its
+   * folders are the login's alone, and the backend user can neither remove
+   * them nor should it walk a tree the login writes. The same checks as
+   * after a Delete hold: the program's remove takes the folder only when its
+   * own copy made it, never while the build's group still runs. The Delete
+   * then finds no codebase there, and the hook after it takes the marker.
+   */
+  public function removeLeftoverBeforeDelete() {
+    $this->removeLeftover();
+    return TRUE;
+  }
+
+  /**
+   * The folder beside a marker naming the shell login of the account whose
+   * static folder holds it, removed by that login through the program's
+   * remove; the marker goes once the folder has.
+   */
+  protected function removeLeftover() {
     $path = $this->cleanPath();
     $marker = $this->buildMarker();
     clearstatcache();

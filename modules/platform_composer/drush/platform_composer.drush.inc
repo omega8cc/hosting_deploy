@@ -79,6 +79,25 @@ function drush_platform_composer_provision_delete_validate() {
 }
 
 /**
+ * Implements drush_HOOK_pre_COMMAND() for provision-delete.
+ *
+ * A build as the shell login cut off before its end is removed by that login
+ * before the Delete walks the platform's folders: its folders are the
+ * login's alone while its steps run. No site stands on such a folder (its
+ * Verify is refused while the marker says it never finished); a tree another
+ * platform serves too is left to the Delete, which removes the record alone.
+ */
+function drush_platform_composer_pre_provision_delete() {
+  if (d()->type != 'platform' || !function_exists('_provision_platform_twin') || _provision_platform_twin() !== FALSE) {
+    return;
+  }
+  foreach (_platform_composer_shell_build_folders() as $folder) {
+    $build = new Provision_ComposerShellBuild(array('path' => $folder));
+    $build->removeLeftoverBeforeDelete();
+  }
+}
+
+/**
  * Implements drush_HOOK_post_COMMAND() for provision-delete command.
  *
  * If repository path is different from root, delete it too.
