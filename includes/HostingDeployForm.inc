@@ -25,10 +25,40 @@ class HostingDeployForm extends HostingForm {
     $this->keepBuildStrategy();
     $this->keepBuildPath();
     $this->addGitHelp();
+    $this->addValidateHandler('hosting_deploy_platform_validate');
     $this->addSubmitHandler('hosting_deploy_platform_submit');
+  }
 
-    // TODO: Add a validator to ensure required fields for a given strategy are
-    // provided.
+  /**
+   * Refuse a build strategy without the one field it cannot build from.
+   *
+   * Such a platform was saved, and its Verify found an empty folder.
+   */
+  public function validate() {
+    $lang = $this->language();
+    if (!$this->isANewNode() && (!isset($this->node->platform_status) || $this->node->platform_status != HOSTING_PLATFORM_QUEUED)) {
+      return;
+    }
+    $values = $this->form_state['values'];
+    if (!isset($values['field_deployment_strategy'][$lang][0]['value'])) {
+      return;
+    }
+    $needs = [
+      'frommakefile' => ['frommakefile][makefile', ['frommakefile', 'makefile'], t('the path or address of the makefile')],
+      'git' => ['git][repo_url', ['git', 'repo_url'], t('the repository address')],
+      'platform_git' => ['field_git_repository_url', ['field_git_repository_url', $lang, 0, 'value'], t('the repository address')],
+      'platform_composer' => ['field_composer_project_package', ['field_composer_project_package', $lang, 0, 'value'], t('the package name')],
+      'platform_composer_git' => ['field_composer_git_project_url', ['field_composer_git_project_url', $lang, 0, 'value'], t('the repository address')],
+    ];
+    $strategy = $values['field_deployment_strategy'][$lang][0]['value'];
+    if (!isset($needs[$strategy])) {
+      return;
+    }
+    list($element, $parents, $what) = $needs[$strategy];
+    $value = drupal_array_get_nested_value($values, $parents);
+    if (!is_scalar($value) || trim((string) $value) === '') {
+      form_set_error($element, t('Give @what: a platform deployed this way is built from it.', ['@what' => $what]));
+    }
   }
 
   /**
