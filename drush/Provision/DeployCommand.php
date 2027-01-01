@@ -21,8 +21,8 @@
  * never removes a folder a build still writes into. While its steps run, Git
  * takes the key of an SSH server it meets for the first time and refuses one
  * whose key has changed, unless an SSH client is already named for it or the
- * client here does not know how. A Composer build takes a package with an open
- * security advisory, which Composer alone would refuse, and its log names it.
+ * client here does not know how. A Composer build may choose a release with an
+ * open security advisory, which Composer alone refuses, and its log names each.
  */
 class Provision_DeployCommand extends Provision_ShellCommand {
 
@@ -893,12 +893,12 @@ class Provision_DeployCommand extends Provision_ShellCommand {
   /**
    * Run a Composer command that may take a package with a security advisory.
    *
-   * Composer refuses to resolve such a package. Drupal core pins exact
-   * releases of its libraries, so one advisory in a library would stop every
-   * build of that core until its next release, and an older core that a site
-   * has to step through always carries some. The advisory block is lifted
-   * alone, for this command, in its environment; Composer's other blocks, the
-   * one on malware among them, stay on.
+   * Composer refuses to choose such a release. A project with a composer.lock
+   * installs from it and is never asked; one without has to choose, and since
+   * Drupal core pins exact releases of its libraries, one advisory in a
+   * library would stop it until the next release of core. The advisory block
+   * is lifted alone, for this command, in its environment; Composer's other
+   * blocks, the one on malware among them, stay on.
    */
   protected function execComposer($command) {
     $block = getenv('COMPOSER_POLICY_ADVISORIES_BLOCK');
