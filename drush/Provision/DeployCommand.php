@@ -21,7 +21,8 @@
  * never removes a folder a build still writes into. While its steps run, Git
  * takes the key of an SSH server it meets for the first time and refuses one
  * whose key has changed, unless an SSH client is already named for it or the
- * client here does not know how.
+ * client here does not know how. A Composer build may choose a release with an
+ * open security advisory, which Composer alone refuses, and its log names each.
  */
 class Provision_DeployCommand extends Provision_ShellCommand {
 
@@ -35,6 +36,9 @@ class Provision_DeployCommand extends Provision_ShellCommand {
   // stopped: the instance runs one task at a time, so a build that never
   // ends would hold every other task of the account.
   protected $step_limit = 2700;
+
+  // Seconds the look for security advisories after a build may take.
+  protected $audit_limit = 60;
 
   // What the marker says above the line naming the running step's group.
   protected $marker_text = '';
@@ -89,6 +93,12 @@ class Provision_DeployCommand extends Provision_ShellCommand {
    * A look at a folder that is already there. Strategies may warn here.
    */
   protected function checkExistingBuild() {
+  }
+
+  /**
+   * A look at a build that has just been done. Strategies may warn here.
+   */
+  protected function checkFinishedBuild() {
   }
 
   public function validateProvisionVerify() {
@@ -186,6 +196,8 @@ class Provision_DeployCommand extends Provision_ShellCommand {
       return FALSE;
     }
     $this->clearBuildMarker();
+    // After the marker is gone: the build is whole, whatever this look does.
+    $this->checkFinishedBuild();
     return TRUE;
   }
 
@@ -876,6 +888,142 @@ class Provision_DeployCommand extends Provision_ShellCommand {
       ':command' => $command,
       ':why' => $this->tailText(),
     ]));
+  }
+
+  /**
+   * Run a Composer command that may take a package with a security advisory.
+   *
+   * Composer refuses to choose such a release. A project with a composer.lock
+   * installs from it and is never asked; one without has to choose, and since
+   * Drupal core pins exact releases of its libraries, one advisory in a
+   * library would stop it until the next release of core. The advisory block
+   * is lifted alone, for this command, in its environment; Composer's other
+   * blocks, the one on malware among them, stay on.
+   */
+  protected function execComposer($command) {
+    $block = getenv('COMPOSER_POLICY_ADVISORIES_BLOCK');
+    putenv('COMPOSER_POLICY_ADVISORIES_BLOCK=0');
+    try {
+      return $this->execCommand($command);
+    }
+    finally {
+      putenv($block === FALSE ? 'COMPOSER_POLICY_ADVISORIES_BLOCK' : 'COMPOSER_POLICY_ADVISORIES_BLOCK=' . $block);
+    }
+  }
+
+  /**
+   * Warn, in one line, of the built packages that have a security advisory.
+   *
+   * Composer's own words after a build give a number and no name, and an
+   * install from a lock says nothing. This only ever adds a line: an audit
+   * that fails, says nothing it can read or does not end in time adds none.
+   */
+  protected function warnOnAdvisories($path) {
+    $counts = $this->advisoryCounts($this->readCommand($this->auditCommand($path), $this->audit_limit));
+    if (empty($counts)) {
+      return;
+    }
+    $versions = $this->lockedVersions($path);
+    $names = [];
+    foreach ($counts as $name => $count) {
+      $names[] = $name . (isset($versions[$name]) ? ' ' . $versions[$name] : '') . ' (' . ($count === 1 ? dt('1 advisory') : dt(':count advisories', [':count' => $count])) . ')';
+    }
+    $this->warning(dt('The platform is built, with packages that have open security advisories: :names. Look for fixed releases of them in the next release of Drupal core, or of what else requires them.', [
+      ':names' => implode(', ', $names),
+    ]));
+  }
+
+  /**
+   * Composer's look at what is installed in a build, not at its lock alone.
+   *
+   * Without --no-dev: a build installs nothing that is for development only,
+   * and with it Composer leaves out packages that are installed.
+   */
+  protected function auditCommand($path) {
+    return 'composer audit --working-dir=' . escapeshellarg($path) . ' --format=json --no-plugins --no-interaction';
+  }
+
+  /**
+   * How many advisories each package has, from Composer's audit as JSON.
+   */
+  protected function advisoryCounts($text) {
+    $start = is_string($text) ? strpos($text, '{') : FALSE;
+    $report = ($start === FALSE) ? NULL : json_decode(substr($text, $start), TRUE);
+    $counts = [];
+    if (is_array($report) && isset($report['advisories']) && is_array($report['advisories'])) {
+      foreach ($report['advisories'] as $name => $advisories) {
+        if (is_string($name) && is_array($advisories) && count($advisories) > 0) {
+          $counts[$name] = count($advisories);
+        }
+      }
+    }
+    ksort($counts);
+    return $counts;
+  }
+
+  /**
+   * The release of each package in a build's composer.lock, by its name.
+   */
+  protected function lockedVersions($path) {
+    $text = @file_get_contents($path . '/composer.lock');
+    $lock = is_string($text) ? json_decode($text, TRUE) : NULL;
+    $versions = [];
+    if (is_array($lock) && isset($lock['packages']) && is_array($lock['packages'])) {
+      foreach ($lock['packages'] as $package) {
+        if (isset($package['name'], $package['version']) && is_string($package['name']) && is_string($package['version'])) {
+          $versions[$package['name']] = $package['version'];
+        }
+      }
+    }
+    return $versions;
+  }
+
+  /**
+   * What a command prints, or FALSE when it does not end within the limit.
+   *
+   * For a look that may neither fail a build nor hold it up: how the command
+   * ends is not asked, its errors are dropped, and at the limit it is stopped
+   * with everything it started.
+   */
+  protected function readCommand($command, $limit) {
+    $descriptorspec = [
+      0 => ['file', '/dev/null', 'r'],
+      1 => ['pipe', 'w'],
+      2 => ['file', '/dev/null', 'w'],
+    ];
+    $process = @proc_open($this->wrapCommand($command), $descriptorspec, $pipes, realpath('./'));
+    if (!is_resource($process)) {
+      return FALSE;
+    }
+    stream_set_blocking($pipes[1], FALSE);
+    $deadline = time() + $limit;
+    $text = '';
+    $ended = FALSE;
+    while (!$ended && time() < $deadline) {
+      $read = [$pipes[1]];
+      $write = NULL;
+      $except = NULL;
+      if (@stream_select($read, $write, $except, 1)) {
+        $chunk = fread($pipes[1], 65536);
+        if ($chunk !== FALSE && $chunk !== '') {
+          $text .= $chunk;
+        }
+        else {
+          $ended = feof($pipes[1]);
+        }
+      }
+    }
+    fclose($pipes[1]);
+    $status = proc_get_status($process);
+    while ($ended && !empty($status['running']) && time() < $deadline) {
+      usleep(100000);
+      $status = proc_get_status($process);
+    }
+    if (!empty($status['running'])) {
+      $this->stopProcess($process);
+    }
+    proc_close($process);
+    return $ended ? $text : FALSE;
   }
 
   /**
