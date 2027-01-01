@@ -935,9 +935,12 @@ class Provision_DeployCommand extends Provision_ShellCommand {
 
   /**
    * Composer's look at what is installed in a build, not at its lock alone.
+   *
+   * Without --no-dev: a build installs nothing that is for development only,
+   * and with it Composer leaves out packages that are installed.
    */
   protected function auditCommand($path) {
-    return 'composer audit --working-dir=' . escapeshellarg($path) . ' --no-dev --format=json --no-plugins --no-interaction';
+    return 'composer audit --working-dir=' . escapeshellarg($path) . ' --format=json --no-plugins --no-interaction';
   }
 
   /**
