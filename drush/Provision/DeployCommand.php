@@ -919,7 +919,7 @@ class Provision_DeployCommand extends Provision_ShellCommand {
    * that fails, says nothing it can read or does not end in time adds none.
    */
   protected function warnOnAdvisories($path) {
-    $counts = $this->advisoryCounts($this->readCommand('composer audit --working-dir=' . escapeshellarg($path) . ' --no-dev --format=json --no-plugins --no-interaction', $this->audit_limit));
+    $counts = $this->advisoryCounts($this->readCommand($this->auditCommand($path), $this->audit_limit));
     if (empty($counts)) {
       return;
     }
@@ -931,6 +931,13 @@ class Provision_DeployCommand extends Provision_ShellCommand {
     $this->warning(dt('The platform is built, with packages that have open security advisories: :names. Look for fixed releases of them in the next release of Drupal core, or of what else requires them.', [
       ':names' => implode(', ', $names),
     ]));
+  }
+
+  /**
+   * Composer's look at what is installed in a build, not at its lock alone.
+   */
+  protected function auditCommand($path) {
+    return 'composer audit --working-dir=' . escapeshellarg($path) . ' --no-dev --format=json --no-plugins --no-interaction';
   }
 
   /**
