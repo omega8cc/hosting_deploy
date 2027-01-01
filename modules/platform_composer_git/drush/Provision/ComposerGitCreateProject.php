@@ -57,7 +57,11 @@ class Provision_ComposerGitCreateProject extends Provision_DeployCommand {
   }
 
   protected function installProject() {
-    return $this->execCommand($this->buildCreateProjectCommand());
+    return $this->execComposer($this->buildCreateProjectCommand());
+  }
+
+  protected function checkFinishedBuild() {
+    $this->warnOnAdvisories($this->cleanPath());
   }
 
   protected function buildCloneProjectCommand() {
